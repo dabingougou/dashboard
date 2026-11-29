@@ -27,6 +27,23 @@ draw() {
   fi
 }
 
+# One time hardware report for planning overnight sleep: which clocks can wake
+# the Kindle. Read only; it shows up in the Pi's server log as a 404 for
+# /probe?... and changes nothing on the Kindle.
+probe() {
+  info="k=$(uname -r) now=$(date +%s) power=$(cat /sys/power/state 2>/dev/null)"
+  for r in /sys/class/rtc/rtc*; do
+    [ -e "$r" ] || continue
+    w=no; [ -w "$r/wakealarm" ] && w=yes
+    info="$info ${r##*/}=$(cat "$r/name" 2>/dev/null),epoch:$(cat "$r/since_epoch" 2>/dev/null),alarm:$(cat "$r/wakealarm" 2>/dev/null),w:$w"
+  done
+  [ -e /sys/devices/platform/mxc_rtc.0/wakeup_enable ] && info="$info mxc_wakeup=yes"
+  info="$info rtcwake=$(which rtcwake 2>/dev/null) wifi=$(lipc-get-prop com.lab126.wifid cmState 2>/dev/null) pd=$(lipc-get-prop com.lab126.powerd status 2>/dev/null | head -n 1)"
+  info=$(echo "$info" | tr -c 'A-Za-z0-9._:,=+/-' '_')
+  wget -q -T 10 -O /dev/null "$BASE/probe?$info"
+}
+probe
+
 lipc-set-prop com.lab126.powerd preventScreenSaver 1 2>/dev/null
 cleanup() {
   # Only the loop that owns the pid file gives the screensaver back.
