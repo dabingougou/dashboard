@@ -44,6 +44,14 @@ probe() {
 }
 probe
 
+# Hourly health report for battery questions: load average, front light level
+# and the busiest processes. Read only; logged by the Pi as GET /diag?... (404).
+diag() {
+  info="la=$(cut -d ' ' -f 1-3 /proc/loadavg) fl=$(lipc-get-prop com.lab126.powerd flIntensity 2>/dev/null) top=$(top -b -n 1 2>/dev/null | sed -n '2p;4,9p' | tr -s ' ' | cut -c 1-70 | tr '\n' '~')"
+  info=$(echo "$info" | tr -c 'A-Za-z0-9._:,=+/~-' '_')
+  wget -q -T 10 -O /dev/null "$BASE/diag?$info"
+}
+
 lipc-set-prop com.lab126.powerd preventScreenSaver 1 2>/dev/null
 cleanup() {
   # Only the loop that owns the pid file gives the screensaver back.
@@ -64,6 +72,7 @@ while true; do
     exit 0
   fi
 
+  [ $((n % 12)) -eq 1 ] && diag
   BAT=$(lipc-get-prop com.lab126.powerd battLevel 2>/dev/null)
   changed=0
   # t= is the Kindle's clock, so the server log shows whether it is right.
