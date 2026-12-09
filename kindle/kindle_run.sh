@@ -44,11 +44,42 @@ probe() {
 }
 probe
 
-# Hourly health report for battery questions: load average, front light level
-# and the busiest processes. Read only; logged by the Pi as GET /diag?... (404).
+# Hourly health report for battery questions. Read only; logged by the Pi as
+# GET /diag?... (404). Fields: load average, front light, CPU busy and
+# suspended time since the last report (cs/ct in clock ticks), the CPU time used
+# per process since the last report (biggest first), the newest processes
+# (something spawning many short programs shows up here), and the last lines of
+# the system log.
+prev_ps=""
+prev_cpu=""
 diag() {
-  info="la=$(cut -d ' ' -f 1-3 /proc/loadavg) fl=$(lipc-get-prop com.lab126.powerd flIntensity 2>/dev/null) top=$(top -b -n 1 2>/dev/null | sed -n '2p;4,9p' | tr -s ' ' | cut -c 1-70 | tr '\n' '~')"
-  info=$(echo "$info" | tr -c 'A-Za-z0-9._:,=+/~-' '_')
+  cpu=$(head -n 1 /proc/stat)
+  set -- $cpu
+  tot=$(( $2 + $3 + $4 + $5 + $6 + $7 + $8 ))
+  idle=$(( $5 + $6 ))
+  cs=""
+  if [ -n "$prev_cpu" ]; then
+    set -- $prev_cpu
+    cs="busy:$(( (tot - idle) - ($1 - $2) )),all:$(( tot - $1 ))"
+  fi
+  prev_cpu="$tot $idle"
+  # name and total cpu ticks (utime+stime) of every process
+  now_ps=$(for d in /proc/[0-9]*; do
+    s=$(cat "$d/stat" 2>/dev/null) || continue
+    name=${s#*(}; name=${name%%)*}; set -- $name; name=${1:-x}
+    rest=${s##*) }
+    set -- $rest
+    echo "${d#/proc/} $name $(( ${12} + ${13} ))"
+  done)
+  hogs=""
+  if [ -n "$prev_ps" ]; then
+    hogs=$( { echo "$prev_ps"; echo "--"; echo "$now_ps"; } | awk '$1=="--" {f=1; next} !f {o[$1]=$3; next} {d=$3-o[$1]; if (d>0) print d, $2}' | sort -rn | head -n 8 | tr ' \n' ':,')
+  fi
+  prev_ps="$now_ps"
+  newest=$(echo "$now_ps" | sort -n | tail -n 12 | cut -d ' ' -f 2 | tr '\n' ',')
+  logt=$(tail -n 4 /var/log/messages 2>/dev/null | cut -c 1-90 | tr '\n' '~')
+  info="la=$(cut -d ' ' -f 1-3 /proc/loadavg) fl=$(lipc-get-prop com.lab126.powerd flIntensity 2>/dev/null) up=$(cut -d ' ' -f 1 /proc/uptime) cpu=$cs hogs=$hogs new=$newest log=$logt"
+  info=$(echo "$info" | tr -c 'A-Za-z0-9._:,=+/~-' '_' | cut -c 1-1800)
   wget -q -T 10 -O /dev/null "$BASE/diag?$info"
 }
 
