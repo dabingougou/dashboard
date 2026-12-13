@@ -50,7 +50,8 @@ probe
 # per process since the last report (biggest first), the newest processes
 # (something spawning many short programs shows up here), and the last lines of
 # the system log, and the CPU clock speed settings (governor, current, limits,
-# time spent at each speed).
+# time spent at each speed), CPU idle states, battery current and Wi-Fi power
+# saving.
 prev_ps=""
 prev_cpu=""
 diag() {
@@ -81,7 +82,16 @@ diag() {
   logt=$(tail -n 4 /var/log/messages 2>/dev/null | cut -c 1-90 | tr '\n' '~')
   cf=/sys/devices/system/cpu/cpu0/cpufreq
   freq="gov:$(cat $cf/scaling_governor 2>/dev/null),cur:$(cat $cf/scaling_cur_freq 2>/dev/null),min:$(cat $cf/scaling_min_freq 2>/dev/null),max:$(cat $cf/scaling_max_freq 2>/dev/null),tis:$(cat $cf/stats/time_in_state 2>/dev/null | tr ' \n' '/,')"
-  info="freq=$freq la=$(cut -d ' ' -f 1-3 /proc/loadavg) fl=$(lipc-get-prop com.lab126.powerd flIntensity 2>/dev/null) up=$(cut -d ' ' -f 1 /proc/uptime) cpu=$cs hogs=$hogs new=$newest log=$logt"
+  # idle states (name/entries/time), battery current, power supplies, wifi power save
+  idle=$(for st in /sys/devices/system/cpu/cpu0/cpuidle/state*; do
+    [ -d "$st" ] && echo "$(cat $st/name 2>/dev/null)/$(cat $st/usage 2>/dev/null)/$(cat $st/time 2>/dev/null)"
+  done | tr '\n' ',')
+  ps_info=$(for ps in /sys/class/power_supply/*; do
+    [ -d "$ps" ] && echo "${ps##*/}/$(cat $ps/status 2>/dev/null)/$(cat $ps/online 2>/dev/null)/$(cat $ps/current_now 2>/dev/null)"
+  done | tr '\n' ',')
+  gg="c:$(gasgauge-info -c 2>/dev/null),v:$(gasgauge-info -v 2>/dev/null)"
+  pm=$(iwconfig wlan0 2>/dev/null | grep -o 'Power Management[^ ]*')
+  info="freq=$freq idle=$idle psu=$ps_info gg=$gg pm=$pm la=$(cut -d ' ' -f 1-3 /proc/loadavg) fl=$(lipc-get-prop com.lab126.powerd flIntensity 2>/dev/null) up=$(cut -d ' ' -f 1 /proc/uptime) cpu=$cs hogs=$hogs new=$newest log=$logt"
   info=$(echo "$info" | tr -c 'A-Za-z0-9._:,=+/~-' '_' | cut -c 1-1800)
   wget -q -T 10 -O /dev/null "$BASE/diag?$info"
 }
