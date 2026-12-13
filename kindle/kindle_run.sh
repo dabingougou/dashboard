@@ -49,7 +49,8 @@ probe
 # suspended time since the last report (cs/ct in clock ticks), the CPU time used
 # per process since the last report (biggest first), the newest processes
 # (something spawning many short programs shows up here), and the last lines of
-# the system log.
+# the system log, and the CPU clock speed settings (governor, current, limits,
+# time spent at each speed).
 prev_ps=""
 prev_cpu=""
 diag() {
@@ -78,7 +79,9 @@ diag() {
   prev_ps="$now_ps"
   newest=$(echo "$now_ps" | sort -n | tail -n 12 | cut -d ' ' -f 2 | tr '\n' ',')
   logt=$(tail -n 4 /var/log/messages 2>/dev/null | cut -c 1-90 | tr '\n' '~')
-  info="la=$(cut -d ' ' -f 1-3 /proc/loadavg) fl=$(lipc-get-prop com.lab126.powerd flIntensity 2>/dev/null) up=$(cut -d ' ' -f 1 /proc/uptime) cpu=$cs hogs=$hogs new=$newest log=$logt"
+  cf=/sys/devices/system/cpu/cpu0/cpufreq
+  freq="gov:$(cat $cf/scaling_governor 2>/dev/null),cur:$(cat $cf/scaling_cur_freq 2>/dev/null),min:$(cat $cf/scaling_min_freq 2>/dev/null),max:$(cat $cf/scaling_max_freq 2>/dev/null),tis:$(cat $cf/stats/time_in_state 2>/dev/null | tr ' \n' '/,')"
+  info="freq=$freq la=$(cut -d ' ' -f 1-3 /proc/loadavg) fl=$(lipc-get-prop com.lab126.powerd flIntensity 2>/dev/null) up=$(cut -d ' ' -f 1 /proc/uptime) cpu=$cs hogs=$hogs new=$newest log=$logt"
   info=$(echo "$info" | tr -c 'A-Za-z0-9._:,=+/~-' '_' | cut -c 1-1800)
   wget -q -T 10 -O /dev/null "$BASE/diag?$info"
 }
