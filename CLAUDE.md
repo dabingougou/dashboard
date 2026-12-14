@@ -75,6 +75,10 @@ as illustrations only and do not fit the code to them.
   hour), and exits if `/stop` exists on the server. The server log therefore
   shows one request per cycle with a battery reading, which is the only
   monitoring we have. A 404 on `/stop` is normal.
+- Once an hour the loop sends a read only health report as `GET /diag?...`
+  (a 404 in the log). If it sees the known bad power state (after a full
+  drain the Kindle can start draining about 4%/h; a restart cures it), it
+  draws a one line note at the bottom of the screen asking for a restart.
 - Tools on the Kindle: `/mnt/us/libkh/bin/fbink`, `eips`, busybox `wget`
   (no HTTPS), `lipc-set-prop`, `lipc-get-prop`. Files live under `/mnt/us`.
 - The Kindle's user storage is deliberately filled so only about 50 MB is free.

@@ -27,6 +27,11 @@ draw() {
   fi
 }
 
+# Small note on the bottom text row of the screen, over the dashboard.
+note() {
+  [ -n "$FB" ] && "$FB" -q -y -1 -m "Battery draining fast: please restart Kindle" >/dev/null 2>&1
+}
+
 # One time hardware report for planning overnight sleep: which clocks can wake
 # the Kindle. Read only; it shows up in the Pi's server log as a 404 for
 # /probe?... and changes nothing on the Kindle.
@@ -54,6 +59,14 @@ probe
 # saving.
 prev_ps=""
 prev_cpu=""
+prev_pm=""
+# Battery warning. After running completely flat, this Kindle sometimes starts
+# in a state that drains about 4% per hour instead of 1%, and only a restart
+# cures it. The sign seen so far: the system process monitor "pmond" uses about
+# 800 CPU ticks per hour in the good state and about 150 in the bad one. Below
+# 400 per hour, show a small note asking for a restart. Only a note; it changes
+# nothing else. warn stays empty if pmond is not found.
+warn=""
 diag() {
   cpu=$(head -n 1 /proc/stat)
   set -- $cpu
@@ -78,6 +91,16 @@ diag() {
     hogs=$( { echo "$prev_ps"; echo "--"; echo "$now_ps"; } | awk '$1=="--" {f=1; next} !f {o[$1]=$3; next} {d=$3-o[$1]; if (d>0) print d, $2}' | sort -rn | head -n 8 | tr ' \n' ':,')
   fi
   prev_ps="$now_ps"
+  up=$(cut -d . -f 1 /proc/uptime)
+  pm_t=$(echo "$now_ps" | awk '$2=="pmond" {print $3; exit}')
+  if [ -n "$pm_t" ] && [ -n "$prev_pm" ]; then
+    set -- $prev_pm
+    el=$(( up - $2 ))
+    if [ "$el" -ge 1800 ]; then
+      if [ $(( (pm_t - $1) * 3600 / el )) -lt 400 ]; then warn=1; else warn=""; fi
+    fi
+  fi
+  [ -n "$pm_t" ] && prev_pm="$pm_t $up"
   newest=$(echo "$now_ps" | sort -n | tail -n 12 | cut -d ' ' -f 2 | tr '\n' ',')
   logt=$(tail -n 4 /var/log/messages 2>/dev/null | cut -c 1-90 | tr '\n' '~')
   cf=/sys/devices/system/cpu/cpu0/cpufreq
@@ -91,7 +114,7 @@ diag() {
   done | tr '\n' ',')
   gg="c:$(gasgauge-info -c 2>/dev/null),v:$(gasgauge-info -v 2>/dev/null)"
   pm=$(iwconfig wlan0 2>/dev/null | grep -o 'Power Management[^ ]*')
-  info="freq=$freq idle=$idle psu=$ps_info gg=$gg pm=$pm la=$(cut -d ' ' -f 1-3 /proc/loadavg) fl=$(lipc-get-prop com.lab126.powerd flIntensity 2>/dev/null) up=$(cut -d ' ' -f 1 /proc/uptime) cpu=$cs hogs=$hogs new=$newest log=$logt"
+  info="freq=$freq idle=$idle psu=$ps_info gg=$gg pm=$pm la=$(cut -d ' ' -f 1-3 /proc/loadavg) fl=$(lipc-get-prop com.lab126.powerd flIntensity 2>/dev/null) up=$(cut -d ' ' -f 1 /proc/uptime) cpu=$cs hogs=$hogs new=$newest warn=$warn log=$logt"
   info=$(echo "$info" | tr -c 'A-Za-z0-9._:,=+/~-' '_' | cut -c 1-1800)
   wget -q -T 10 -O /dev/null "$BASE/diag?$info"
 }
@@ -133,6 +156,7 @@ while true; do
   if [ -f "$IMG" ]; then
     if [ "$changed" = 1 ] || [ $((n % 12)) -eq 1 ]; then
       draw
+      [ -n "$warn" ] && note
     fi
   fi
 
