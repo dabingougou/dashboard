@@ -41,7 +41,7 @@ OUTPUT_FILES = {"png": "dashboard.png", "html": "index.html"}
 KINDLE_DIR = "kindle"
 KINDLE_STAGING_DIR = ".kindle-staging"
 KINDLE_FILES = ("dashboard.png", "kindle_run.sh")
-KINDLE_ALLOWED_EXTRA = ("stop",)
+KINDLE_ALLOWED_EXTRA = ("stop", "sleeptest")
 
 
 @dataclass

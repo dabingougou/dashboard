@@ -119,6 +119,56 @@ diag() {
   wget -q -T 10 -O /dev/null "$BASE/diag?$info"
 }
 
+# Deep sleep test (planning the overnight sleep). Runs once per launch, only
+# when the Pi serves a file named "sleeptest". It sets a wake alarm 2 minutes
+# ahead on the Kindle's own clock chip, reads it back, and refuses to sleep
+# unless the alarm is confirmed set. Then it suspends (processor and Wi-Fi off),
+# wakes on the alarm, waits for Wi-Fi and reports to the Pi as GET /sleep?...
+# If the Kindle ever fails to wake, the power button wakes it.
+slept_test=""
+send() {
+  wget -q -T 10 -O /dev/null "$BASE/sleep?$(echo "$*" | tr -c 'A-Za-z0-9._:,=+/~-' '_' | cut -c 1-1500)"
+}
+pick_rtc() {
+  for r in /sys/class/rtc/rtc0 /sys/class/rtc/rtc1; do
+    [ -w "$r/wakealarm" ] || continue
+    case "$(cat "$r/name" 2>/dev/null)" in max77696*) ;; *) continue ;; esac
+    e=$(cat "$r/since_epoch" 2>/dev/null)
+    [ -n "$e" ] || continue
+    d=$(( $(date +%s) - e )); [ "$d" -lt 0 ] && d=$(( -d ))
+    [ "$d" -le 60 ] && { echo "$r"; return; }
+  done
+}
+sleeptest() {
+  slept_test=1
+  r=$(pick_rtc)
+  if [ -z "$r" ]; then send "step=refused why=no_usable_rtc"; return; fi
+  target=$(( $(cat "$r/since_epoch") + 120 ))
+  echo 0 > "$r/wakealarm"
+  echo "$target" > "$r/wakealarm"
+  got=$(cat "$r/wakealarm" 2>/dev/null)
+  if [ "$got" != "$target" ]; then
+    echo 0 > "$r/wakealarm"
+    send "step=refused why=alarm_not_set rtc=${r##*/} want=$target got=$got"
+    return
+  fi
+  send "step=armed rtc=${r##*/} target=$target now=$(date +%s) bat=$(lipc-get-prop com.lab126.powerd battLevel 2>/dev/null)"
+  sleep 2
+  sync
+  t0=$(date +%s)
+  err=$( { echo mem > /sys/power/state; } 2>&1 ); rc=$?
+  t1=$(date +%s)
+  left=$(cat "$r/wakealarm" 2>/dev/null)
+  echo 0 > "$r/wakealarm"
+  w=0
+  while [ "$w" -lt 90 ]; do
+    [ "$(lipc-get-prop com.lab126.wifid cmState 2>/dev/null)" = CONNECTED ] && break
+    sleep 3; w=$((w + 3))
+  done
+  sleep 3
+  send "step=woke rc=$rc err=$err slept=$((t1 - t0)) late=$((t1 - target)) left=$left wifi_wait=$w bat=$(lipc-get-prop com.lab126.powerd battLevel 2>/dev/null) dmesg=$(dmesg 2>/dev/null | grep -iE 'suspend|resume|wake|rtc' | tail -n 6 | cut -c 1-80 | tr '\n' '~')"
+}
+
 lipc-set-prop com.lab126.powerd preventScreenSaver 1 2>/dev/null
 cleanup() {
   # Only the loop that owns the pid file gives the screensaver back.
@@ -139,6 +189,7 @@ while true; do
     exit 0
   fi
 
+  [ -z "$slept_test" ] && wget -q -T 10 -O /dev/null "$BASE/sleeptest" && sleeptest
   [ $((n % 12)) -eq 1 ] && diag
   BAT=$(lipc-get-prop com.lab126.powerd battLevel 2>/dev/null)
   changed=0
